@@ -10,7 +10,15 @@ A complete, **buildable** multirotor flight controller firmware for the **ESP32*
 > Based on **[ESP-FC](https://github.com/rtlopez/esp-fc)** by Rafał Łopez (rtlopez).
 > Licensed under the MIT License — see [`LICENSE`](LICENSE).
 
----
+## 📚 Documentation Index
+
+| Guide | Purpose |
+| ----- | ------- |
+| **[SETUP.md](SETUP.md)** | Complete step-by-step setup from installing tools to first flight |
+| **[HARDWARE.md](HARDWARE.md)** | Exact wiring and CLI settings per gyro, ESC protocol, and receiver |
+| **[esp32-connection-guide.md](esp32-connection-guide.md)** | Full ESP32 pinout and hardware wiring reference |
+| **[pre-flight-checklist.md](pre-flight-checklist.md)** | Step-by-step safety checks before arming and flying |
+| **[tools/README.md](tools/README.md)** | Guided setup & configurator CLI documentation (`espfc-setup.py`, `espfc-configurator.py`) |
 
 ## ⚡ Quick start (one command)
 
@@ -31,8 +39,6 @@ the board and flashes it. Full docs: **[tools/README.md](tools/README.md)** —
 every menu option, pins, settings, flags and troubleshooting.
 
 For the manual route, see **Build & Flash** below.
-
----
 
 ## ✨ Features
 
@@ -74,8 +80,19 @@ Each push is automatically built for all four targets via GitHub Actions.
 
 ```
 esp32/
+├── .github/                  # GitHub Actions CI workflow (builds all 4 ESP32 targets)
 ├── platformio.ini            # build targets, flags, partition table
 ├── partitions_4M_nota.csv    # custom ESP32 partition table (required)
+├── setup.sh / setup.bat      # one-command guided setup launchers (Linux/macOS & Windows)
+├── SETUP.md                  # full setup walkthrough
+├── HARDWARE.md               # per-sensor / ESC / receiver wiring & CLI guide
+├── esp32-connection-guide.md # detailed ESP32 connection guide
+├── pre-flight-checklist.md   # mandatory pre-flight safety checklist
+├── tools/                    # guided setup & configurator utilities
+│   ├── espfc-setup.py        # interactive build & flash wizard
+│   ├── espfc-configurator.py # serial CLI configurator helper
+│   ├── espfc-settings.txt    # sample CLI settings profile
+│   └── README.md             # tools documentation
 ├── src/main.cpp              # entry point (setup/loop, FreeRTOS tasks)
 └── lib/                      # firmware libraries (PlatformIO)
     ├── Espfc/src/            # core firmware
