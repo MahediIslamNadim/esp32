@@ -220,13 +220,20 @@ def create_venv():
     err("Failed to install dependencies inside the venv.")
     return False
 
+def _relaunch(python_exe, env):
+    """Re-run this script with a different interpreter or updated code."""
+    argv = [python_exe, os.path.abspath(__file__), *sys.argv[1:]]
+    if os.name == "nt":
+        # On Windows os.execve() spawns asynchronously and returns immediately.
+        raise SystemExit(subprocess.call(argv, env=env))
+    os.execve(python_exe, argv, env)
+
 def relaunch_in_venv():
     """Re-run this script using the venv's Python (deps available there)."""
     vpy = venv_python()
     info("Relaunching inside the isolated environment ...")
     env = dict(os.environ, ESPFC_IN_VENV="1")
-    script = os.path.abspath(__file__)
-    os.execve(vpy, [vpy, script, *sys.argv[1:]], env)
+    _relaunch(vpy, env)
 
 # ---- self-update from GitHub -------------------------------------------------
 
@@ -296,8 +303,7 @@ def do_update(ahead):
     ok("Updated to the latest version.")
     info("Restarting with the updated tool ...")
     env = dict(os.environ, ESPFC_UPDATED="1")
-    os.execve(sys.executable,
-              [sys.executable, os.path.abspath(__file__), *sys.argv[1:]], env)
+    _relaunch(sys.executable, env)
 
 def ensure_pip():
     try:
@@ -396,26 +402,33 @@ def detect_port():
         from serial.tools import list_ports
     except ImportError:
         return None
+    ports = list(list_ports.comports())
     candidates = []
-    for p in list_ports.comports():
-        desc = (p.description or "") + (p.manufacturer or "")
-        if any(k in desc for k in ("CP210", "CH340", "USB", "UART", "Silicon",
-                                   "wch", "Espressif")):
+    for p in ports:
+        desc = ((p.description or "") + " " + (p.manufacturer or "")).lower()
+        if any(k in desc for k in ("cp210", "ch340", "ch9102", "ftdi", "usb",
+                                   "uart", "silicon", "wch", "espressif")):
             candidates.append(p.device)
     if not candidates:  # fall back to any non-bluetooth serial device
-        candidates = [p.device for p in list_ports.comports()
-                      if "Bluetooth" not in (p.description or "")]
+        candidates = [p.device for p in ports
+                      if "bluetooth" not in (p.description or "").lower()]
     return candidates[0] if candidates else None
 
 # ---- build / flash / configure ----------------------------------------------
 
 def build(board):
     pio = pio_cmd()
+    if not pio:
+        err("PlatformIO not found. Re-run setup to install dependencies.")
+        return False
     info(f"Building firmware for {C.BOLD}{board}{C.END} ...")
     return run(pio + ["run", "-e", board], cwd=PROJECT_ROOT) == 0
 
 def flash(board, port=None):
     pio = pio_cmd()
+    if not pio:
+        err("PlatformIO not found. Re-run setup to install dependencies.")
+        return False
     cmd = pio + ["run", "-e", board, "-t", "upload"]
     if port:
         cmd += ["--upload-port", port]
@@ -563,8 +576,26 @@ def edit_pins(settings, board="esp32"):
             name = f"{pin} {C.B}({label}){C.END}" if label else pin
             val = input(f"  {name}{hint} = ").strip()
             if val:
-                settings[pin] = val
-                ok(f"{pin} = {gpio_desc(val)}")
+                if pin.endswith("_invert"):
+                    if val not in ("0", "1"):
+                        warn(f"Skipped {pin}: expected 0 or 1.")
+                        continue
+                    settings[pin] = val
+                    ok(f"{pin} = {val}")
+                elif pin == "pin_led_type":
+                    settings[pin] = val
+                    ok(f"{pin} = {val}")
+                else:
+                    try:
+                        gpio_num = int(val)
+                    except ValueError:
+                        warn(f"Skipped {pin}: expected integer GPIO number (or -1).")
+                        continue
+                    if gpio_num < -1 or gpio_num > 48:
+                        warn(f"Skipped {pin}: GPIO {gpio_num} out of valid range (-1..48).")
+                        continue
+                    settings[pin] = str(gpio_num)
+                    ok(f"{pin} = {gpio_desc(gpio_num)}")
 
 def edit_setting(settings, known):
     """Set any of the firmware's CLI settings by name."""

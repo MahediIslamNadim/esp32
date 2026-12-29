@@ -85,6 +85,10 @@ class Msp:
 
     # -- connection -------------------------------------------------------- #
     def connect(self, port, baud=115200):
+        self.disconnect()
+        with self._lock:
+            self._responses.clear()
+            self._events.clear()
         self.ser = serial.Serial(port, baud, timeout=0.1)
         self._running = True
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
@@ -94,8 +98,12 @@ class Msp:
         self._running = False
         if self._reader:
             self._reader.join(timeout=1.0)
+            self._reader = None
         if self.ser:
-            self.ser.close()
+            try:
+                self.ser.close()
+            except (OSError, serial.SerialException):
+                pass
             self.ser = None
 
     @property
@@ -117,17 +125,25 @@ class Msp:
         return bytes(frame)
 
     def _event(self, cmd):
-        ev = self._events.get(cmd)
-        if ev is None:
-            ev = threading.Event()
-            self._events[cmd] = ev
-        return ev
+        with self._lock:
+            ev = self._events.get(cmd)
+            if ev is None:
+                ev = threading.Event()
+                self._events[cmd] = ev
+            return ev
 
     def send(self, cmd, data=b""):
         if not self.connected:
-            return
+            return False
         with self._lock:
-            self.ser.write(self._encode(cmd, data))
+            if not self.connected:
+                return False
+            try:
+                self.ser.write(self._encode(cmd, data))
+                return True
+            except (OSError, serial.SerialException):
+                self._running = False
+                return False
 
     def request(self, cmd, data=b"", timeout=0.6):
         """Send a command and wait for the matching reply payload (or None)."""
@@ -135,23 +151,28 @@ class Msp:
             return None
         ev = self._event(cmd)
         ev.clear()
-        self.send(cmd, data)
+        if not self.send(cmd, data):
+            return None
         if ev.wait(timeout):
-            return self._responses.get(cmd)
+            with self._lock:
+                return self._responses.get(cmd)
         return None
 
     def latest(self, cmd):
-        return self._responses.get(cmd)
+        with self._lock:
+            return self._responses.get(cmd)
 
     # -- reader ------------------------------------------------------------ #
     def _read_loop(self):
         state = 0
+        direction = 0
         size = cmd = crc = 0
         payload = bytearray()
         while self._running:
             try:
                 chunk = self.ser.read(256)
             except (OSError, serial.SerialException):
+                self._running = False
                 break
             for b in chunk:
                 if state == 0:
@@ -161,7 +182,11 @@ class Msp:
                     state = 2 if b == ord("M") else 0
                 elif state == 2:
                     # direction: '>' reply, '!' error, '<' request (echo)
-                    state = 3 if b in (ord(">"), ord("!")) else 0
+                    if b in (ord(">"), ord("!")):
+                        direction = b
+                        state = 3
+                    else:
+                        state = 0
                 elif state == 3:
                     size = b
                     crc = b
@@ -178,8 +203,17 @@ class Msp:
                         state = 6
                 elif state == 6:
                     if (crc & 0xFF) == b:
-                        self._responses[cmd] = bytes(payload)
-                        self._event(cmd).set()
+                        with self._lock:
+                            # Treat MSP error ('!') frames as None so callers
+                            # don't mistake an error ack for a valid payload.
+                            self._responses[cmd] = (
+                                None if direction == ord("!") else bytes(payload)
+                            )
+                            ev = self._events.get(cmd)
+                            if ev is None:
+                                ev = threading.Event()
+                                self._events[cmd] = ev
+                            ev.set()
                     state = 0
 
 
@@ -244,6 +278,8 @@ class App(ttk.Frame):
 
     def _toggle_connect(self):
         if self.msp.connected:
+            self.motor_arm.set(False)
+            self.stop_motors()
             self.msp.disconnect()
             self.connect_btn.config(text="Connect")
             self.fc_lbl.config(text="not connected", foreground="#888")
@@ -360,7 +396,8 @@ class App(ttk.Frame):
         return var
 
     def _nudge_trim(self, var, delta):
-        var.set(max(-300, min(300, var.get() + delta)))
+        cur = self._safe_int(var, -300, 300, 0)
+        var.set(max(-300, min(300, cur + delta)))
         self.write_trim()  # apply live so you see the readout move
 
     def _align_row(self, parent, name, col):
@@ -519,6 +556,14 @@ class App(ttk.Frame):
     def _flash(self, text, ok=True):
         self.status_lbl.config(text=text, foreground="#080" if ok else "#b00")
 
+    @staticmethod
+    def _safe_int(var, lo, hi, default=0):
+        try:
+            val = int(var.get())
+        except (tk.TclError, ValueError):
+            val = default
+        return max(lo, min(hi, val))
+
     # ===================================================================== #
     # MSP actions
     # ===================================================================== #
@@ -534,13 +579,18 @@ class App(ttk.Frame):
         self._flash("PIDs read")
 
     def write_pids(self):
+        if not self.msp.connected:
+            self._flash("Not connected", ok=False)
+            return
         raw = bytearray(getattr(self, "_pid_raw", b"\x00" * (PID_ITEM_COUNT * 3)))
         if len(raw) < PID_ITEM_COUNT * 3:
             raw = bytearray(PID_ITEM_COUNT * 3)
         for i, axis in enumerate(["Roll", "Pitch", "Yaw"]):
             for j in range(3):
-                raw[i * 3 + j] = self.pid_vars[axis][j].get() & 0xFF
-        self.msp.request(MSP_SET_PID, bytes(raw))
+                raw[i * 3 + j] = self._safe_int(self.pid_vars[axis][j], 0, 255)
+        if self.msp.request(MSP_SET_PID, bytes(raw)) is None:
+            self._flash("PID write failed / timed out", ok=False)
+            return
         self._flash("PIDs sent")
 
     # ---- Rates ---- #
@@ -563,23 +613,28 @@ class App(ttk.Frame):
         self._flash("Rates read")
 
     def write_rates(self):
-        if self._rc_tuning_raw is None:
+        if not self.msp.connected:
+            self._flash("Not connected", ok=False)
+            return
+        if self._rc_tuning_raw is None or len(self._rc_tuning_raw) < 14:
             p = self.msp.request(MSP_RC_TUNING)
-            if not p:
-                self._flash("read rates first", ok=False)
+            if not p or len(p) < 14:
+                self._flash("Read rates first", ok=False)
                 return
             self._rc_tuning_raw = bytearray(p)
         raw = self._rc_tuning_raw
-        raw[0] = self.rate_vars["Roll"][0].get() & 0xFF
-        raw[2] = self.rate_vars["Roll"][1].get() & 0xFF
-        raw[1] = self.rate_vars["Roll"][2].get() & 0xFF
-        raw[12] = self.rate_vars["Pitch"][0].get() & 0xFF
-        raw[3] = self.rate_vars["Pitch"][1].get() & 0xFF
-        raw[13] = self.rate_vars["Pitch"][2].get() & 0xFF
-        raw[11] = self.rate_vars["Yaw"][0].get() & 0xFF
-        raw[4] = self.rate_vars["Yaw"][1].get() & 0xFF
-        raw[10] = self.rate_vars["Yaw"][2].get() & 0xFF
-        self.msp.request(MSP_SET_RC_TUNING, bytes(raw))
+        raw[0] = self._safe_int(self.rate_vars["Roll"][0], 0, 255)
+        raw[2] = self._safe_int(self.rate_vars["Roll"][1], 0, 255)
+        raw[1] = self._safe_int(self.rate_vars["Roll"][2], 0, 255)
+        raw[12] = self._safe_int(self.rate_vars["Pitch"][0], 0, 255)
+        raw[3] = self._safe_int(self.rate_vars["Pitch"][1], 0, 255)
+        raw[13] = self._safe_int(self.rate_vars["Pitch"][2], 0, 255)
+        raw[11] = self._safe_int(self.rate_vars["Yaw"][0], 0, 255)
+        raw[4] = self._safe_int(self.rate_vars["Yaw"][1], 0, 255)
+        raw[10] = self._safe_int(self.rate_vars["Yaw"][2], 0, 255)
+        if self.msp.request(MSP_SET_RC_TUNING, bytes(raw)) is None:
+            self._flash("Rates write failed / timed out", ok=False)
+            return
         self._flash("Rates sent")
 
     # ---- Calibration & alignment ---- #
@@ -604,8 +659,17 @@ class App(ttk.Frame):
         self._flash("Trim read")
 
     def write_trim(self):
-        data = struct.pack("<hh", self.trim_pitch.get(), self.trim_roll.get())
-        self.msp.request(MSP_SET_ACC_TRIM, data)
+        if not self.msp.connected:
+            self._flash("Not connected", ok=False)
+            return
+        data = struct.pack(
+            "<hh",
+            self._safe_int(self.trim_pitch, -300, 300),
+            self._safe_int(self.trim_roll, -300, 300),
+        )
+        if self.msp.request(MSP_SET_ACC_TRIM, data) is None:
+            self._flash("Trim write failed / timed out", ok=False)
+            return
         self._flash("Trim applied")
 
     def read_alignment(self):
@@ -624,15 +688,27 @@ class App(ttk.Frame):
         self._flash("Filled from tilt — Save, then verify readout ~0")
 
     def write_alignment(self):
-        data = struct.pack("<hhh", self.align_roll.get(),
-                           self.align_pitch.get(), self.align_yaw.get())
-        self.msp.request(MSP_SET_BOARD_ALIGNMENT_CONFIG, data)
+        if not self.msp.connected:
+            self._flash("Not connected", ok=False)
+            return
+        data = struct.pack(
+            "<hhh",
+            self._safe_int(self.align_roll, -180, 180),
+            self._safe_int(self.align_pitch, -180, 180),
+            self._safe_int(self.align_yaw, -180, 180),
+        )
+        if self.msp.request(MSP_SET_BOARD_ALIGNMENT_CONFIG, data) is None:
+            self._flash("Alignment write failed / timed out", ok=False)
+            return
         self._flash("Alignment applied")
 
     def save_eeprom(self):
         if not self.msp.connected:
+            self._flash("Not connected", ok=False)
             return
-        self.msp.request(MSP_EEPROM_WRITE, timeout=1.5)
+        if self.msp.request(MSP_EEPROM_WRITE, timeout=1.5) is None:
+            self._flash("EEPROM save failed / timed out", ok=False)
+            return
         self._flash("Saved to flash ✓")
 
     # ---- Motors ---- #
