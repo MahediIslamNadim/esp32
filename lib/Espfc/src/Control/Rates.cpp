@@ -1,5 +1,7 @@
 #include "Rates.h"
 #include "Utils/MemoryHelper.h"
+#include <algorithm>
+#include <cmath>
 
 namespace Espfc::Control {
 
@@ -20,16 +22,33 @@ void Rates::begin(const InputConfig& config)
 
 float FAST_CODE_ATTR Rates::getSetpoint(const int axis, float input) const
 {
+  if (axis < 0 || axis >= 3 || !std::isfinite(input))
+  {
+    return 0.0f;
+  }
   input = Utils::clamp(input, -0.995f, 0.995f); // limit input
   const float inputAbs = fabsf(input);
-  float result = 0;
+  float result = 0.0f;
   switch (rateType)
   {
-    case RATES_TYPE_BETAFLIGHT: result = betaflight(axis, input, inputAbs);
-    case RATES_TYPE_RACEFLIGHT: result = raceflight(axis, input, inputAbs);
-    case RATES_TYPE_KISS: result = kiss(axis, input, inputAbs);
-    case RATES_TYPE_ACTUAL: result = actual(axis, input, inputAbs);
-    case RATES_TYPE_QUICK: result = quick(axis, input, inputAbs);
+    case RATES_TYPE_BETAFLIGHT:
+      result = betaflight(axis, input, inputAbs);
+      break;
+    case RATES_TYPE_RACEFLIGHT:
+      result = raceflight(axis, input, inputAbs);
+      break;
+    case RATES_TYPE_KISS:
+      result = kiss(axis, input, inputAbs);
+      break;
+    case RATES_TYPE_ACTUAL:
+      result = actual(axis, input, inputAbs);
+      break;
+    case RATES_TYPE_QUICK:
+      result = quick(axis, input, inputAbs);
+      break;
+    default:
+      result = 0.0f;
+      break;
   }
   return Utils::toRad(Utils::clamp(result, -(float)rateLimit[axis], (float)rateLimit[axis]));
 }
@@ -96,10 +115,14 @@ float FAST_CODE_ATTR Rates::actual(const int axis, float rcCommandf, const float
 
 float FAST_CODE_ATTR Rates::quick(const int axis, float rcCommandf, const float rcCommandfAbs) const
 {
-  const float rcRate = this->rcRates[axis] * 2;
+  const float rcRate = this->rcRates[axis] * 2.0f;
+  if (rcRate <= 0.0f)
+  {
+    return 0.0f;
+  }
   const float maxDPS = std::max(this->rates[axis] * 10.f, rcRate);
   const float linearity = this->rcExpo[axis] / 100.0f;
-  const float superFactorConfig = (maxDPS / rcRate - 1) / (maxDPS / rcRate);
+  const float superFactorConfig = (maxDPS / rcRate - 1.0f) / (maxDPS / rcRate);
 
   float curve = power3(rcCommandfAbs) * linearity + rcCommandfAbs * (1 - linearity);
   float superfactor = 1.0f / (constrainf(1.0f - (curve * superFactorConfig), 0.01f, 1.00f));
