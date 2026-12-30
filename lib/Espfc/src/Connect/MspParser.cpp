@@ -30,6 +30,10 @@ void MspParser::parse(char c, MspMessage& msg)
         msg.version = MSP_V2;
         msg.state = MSP_STATE_HEADER_X;
       }
+      else if(c == '$')
+      {
+        msg.state = MSP_STATE_HEADER_START;
+      }
       else msg.state = MSP_STATE_IDLE;
       break;
 
@@ -92,7 +96,7 @@ void MspParser::parse(char c, MspMessage& msg)
       break;
 
     case MSP_STATE_CHECKSUM_V1:
-      msg.state = msg.checksum == c ? MSP_STATE_RECEIVED : MSP_STATE_IDLE;
+      msg.state = msg.checksum == static_cast<uint8_t>(c) ? MSP_STATE_RECEIVED : MSP_STATE_IDLE;
       break;
 
     case MSP_STATE_HEADER_V2:
@@ -123,7 +127,7 @@ void MspParser::parse(char c, MspMessage& msg)
       break;
 
     case MSP_STATE_CHECKSUM_V2:
-      msg.state = msg.checksum2 == c ? MSP_STATE_RECEIVED : MSP_STATE_IDLE;
+      msg.state = msg.checksum2 == static_cast<uint8_t>(c) ? MSP_STATE_RECEIVED : MSP_STATE_IDLE;
       break;
 
     default:

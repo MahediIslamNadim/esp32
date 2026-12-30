@@ -20,7 +20,7 @@ Pid::Pid():
 
 void Pid::begin()
 {
-  dt = 1.f / rate;
+  dt = (std::isfinite(rate) && rate > 0.f) ? (1.f / rate) : 0.f;
 }
 
 void Pid::resetIterm()
@@ -30,6 +30,17 @@ void Pid::resetIterm()
 
 float FAST_CODE_ATTR Pid::update(float setpoint, float measurement)
 {
+  // Reject non-finite inputs before mutating filter delay lines or prev* state,
+  // preventing permanent NaN latching in PT1/biquad filters across future ticks.
+  if(!std::isfinite(setpoint) || !std::isfinite(measurement))
+  {
+    pTerm = 0.f;
+    iTerm = 0.f;
+    dTerm = 0.f;
+    fTerm = 0.f;
+    return 0.f;
+  }
+
   error = setpoint - measurement;
   
   // P-term

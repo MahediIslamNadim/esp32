@@ -51,6 +51,12 @@ void Madgwick::update(float gx, float gy, float gz, float ax, float ay, float az
 	float hx, hy;
 	float _2q0mx, _2q0my, _2q0mz, _2q1mx, _2bx, _2bz, _4bx, _4bz, _2q0, _2q1, _2q2, _2q3, _2q0q2, _2q2q3, q0q0, q0q1, q0q2, q0q3, q1q1, q1q2, q1q3, q2q2, q2q3, q3q3;
 
+	if(!std::isfinite(gx) || !std::isfinite(gy) || !std::isfinite(gz) ||
+	   !std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az) ||
+	   !std::isfinite(mx) || !std::isfinite(my) || !std::isfinite(mz)) {
+		return;
+	}
+
 	// Use IMU algorithm if magnetometer measurement invalid (avoids NaN in magnetometer normalisation)
 	if((mx == 0.0f) && (my == 0.0f) && (mz == 0.0f)) {
 		update(gx, gy, gz, ax, ay, az);
@@ -160,6 +166,11 @@ void Madgwick::update(float gx, float gy, float gz, float ax, float ay, float az
 	//gy *= 0.0174533f;
 	//gz *= 0.0174533f;
 
+	if(!std::isfinite(gx) || !std::isfinite(gy) || !std::isfinite(gz) ||
+	   !std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az)) {
+		return;
+	}
+
 	bool hasGyro  = !((gx == 0.0f) && (gy == 0.0f) && (gz == 0.0f));
 	bool hasAccel = !((ax == 0.0f) && (ay == 0.0f) && (az == 0.0f));
 
@@ -232,7 +243,10 @@ void Madgwick::update(float gx, float gy, float gz, float ax, float ay, float az
 void Madgwick::computeAngles()
 {
 	roll = atan2f(q0*q1 + q2*q3, 0.5f - q1*q1 - q2*q2);
-	pitch = asinf(-2.0f * (q1*q3 - q0*q2));
+	float sinp = -2.0f * (q1*q3 - q0*q2);
+	if (sinp > 1.0f) sinp = 1.0f;
+	else if (sinp < -1.0f) sinp = -1.0f;
+	pitch = asinf(sinp);
 	yaw = atan2f(q1*q2 + q0*q3, 0.5f - q2*q2 - q3*q3);
 	anglesComputed = 1;
 }

@@ -22,7 +22,9 @@
 // Header files
 
 #include "Mahony.h"
+#ifndef UNIT_TEST
 #include <Arduino.h>
+#endif
 
 #ifdef ESP32
 #define FAST_CODE_IMU_ATTR IRAM_ATTR
@@ -66,6 +68,12 @@ void Mahony::update(float gx, float gy, float gz, float ax, float ay, float az, 
 	float halfvx, halfvy, halfvz, halfwx, halfwy, halfwz;
 	float halfex, halfey, halfez;
 	float qa, qb, qc;
+
+	if(!std::isfinite(gx) || !std::isfinite(gy) || !std::isfinite(gz) ||
+	   !std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az) ||
+	   !std::isfinite(mx) || !std::isfinite(my) || !std::isfinite(mz)) {
+		return;
+	}
 
 	// Use IMU algorithm if magnetometer measurement invalid
 	// (avoids NaN in magnetometer normalisation)
@@ -175,6 +183,10 @@ void Mahony::update(float gx, float gy, float gz, float ax, float ay, float az, 
 void FAST_CODE_IMU_ATTR Mahony::update(float gx, float gy, float gz, float ax, float ay, float az)
 {
 	float recipNorm;
+	if(!std::isfinite(gx) || !std::isfinite(gy) || !std::isfinite(gz) ||
+	   !std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(az)) {
+		return;
+	}
 	float halfvx, halfvy, halfvz;
 	float halfex, halfey, halfez;
 	float qa, qb, qc;
@@ -254,7 +266,10 @@ void FAST_CODE_IMU_ATTR Mahony::update(float gx, float gy, float gz, float ax, f
 void Mahony::computeAngles()
 {
 	roll = atan2f(q0*q1 + q2*q3, 0.5f - q1*q1 - q2*q2);
-	pitch = asinf(-2.0f * (q1*q3 - q0*q2));
+	float sinp = -2.0f * (q1*q3 - q0*q2);
+	if (sinp > 1.0f) sinp = 1.0f;
+	else if (sinp < -1.0f) sinp = -1.0f;
+	pitch = asinf(sinp);
 	yaw = atan2f(q1*q2 + q0*q3, 0.5f - q2*q2 - q3*q3);
 	anglesComputed = 1;
 }
