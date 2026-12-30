@@ -3,23 +3,11 @@
 #include <cmath>
 #include <cstdint>
 
-// Fast inverse square-root
-// See: http://en.wikipedia.org/wiki/Fast_inverse_square_root
+// Safe IEEE-754 inverse square-root (avoids strict-aliasing UB and 64-bit long mismatch)
 inline float invSqrt(float x)
 {
-// return 1.f / sqrt(x);
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wstrict-aliasing"
-#pragma GCC diagnostic ignored "-Wuninitialized"
-  float halfx = 0.5f * x;
-  float y = x;
-  long i = *(long*)&y;
-  i = 0x5f3759df - (i >> 1);
-  y = *(float*)&i;
-  y = y * (1.5f - (halfx * y * y));
-  y = y * (1.5f - (halfx * y * y));
-#pragma GCC diagnostic pop
-  return y;
+  if (!std::isfinite(x) || x <= 0.0f) return 0.0f;
+  return 1.0f / std::sqrt(x);
 }
 
 template<typename T>

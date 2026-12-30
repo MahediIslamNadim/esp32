@@ -34,31 +34,33 @@ void MspMessage::advance(size_t size)
 
 uint8_t MspMessage::readU8()
 {
+  if (read >= received || read >= MSP_BUF_SIZE) return 0;
   return buffer[read++];
 }
 
 uint16_t MspMessage::readU16()
 {
-  uint16_t ret;
-  ret = readU8();
-  ret |= readU8() << 8;
+  uint16_t ret = static_cast<uint16_t>(readU8());
+  ret |= static_cast<uint16_t>(readU8()) << 8;
   return ret;
 }
 
 uint32_t MspMessage::readU32()
 {
-  uint32_t ret;
-  ret = readU8();
-  ret |= readU8() <<  8;
-  ret |= readU8() << 16;
-  ret |= readU8() << 24;
+  uint32_t ret = static_cast<uint32_t>(readU8());
+  ret |= static_cast<uint32_t>(readU8()) << 8;
+  ret |= static_cast<uint32_t>(readU8()) << 16;
+  ret |= static_cast<uint32_t>(readU8()) << 24;
   return ret;
 }
 
 uint16_t MspMessage::append(const uint8_t * data, size_t len)
 {
-  std::copy(data, data + len, buffer + received);
-  received += len;
+  if (!data || len == 0 || received >= MSP_BUF_SIZE) return received;
+  const size_t avail = MSP_BUF_SIZE - received;
+  const size_t to_copy = std::min(len, avail);
+  std::copy(data, data + to_copy, buffer + received);
+  received += static_cast<uint16_t>(to_copy);
   return received;
 }
 
@@ -76,18 +78,21 @@ void MspResponse::advance(size_t size)
 
 void MspResponse::writeData(const char * v, int size)
 {
-  while(size-- > 0) writeU8(*v++);
+  if (!v || size <= 0) return;
+  while(size-- > 0 && len < MSP_BUF_OUT_SIZE) writeU8(static_cast<uint8_t>(*v++));
 }
 
 void MspResponse::writeString(const char * v)
 {
-  while(*v) writeU8(*v++);
+  if (!v) return;
+  while(*v && len < MSP_BUF_OUT_SIZE) writeU8(static_cast<uint8_t>(*v++));
 }
 
 void MspResponse::writeString(const __FlashStringHelper *ifsh)
 {
+  if (!ifsh) return;
   PGM_P p = reinterpret_cast<PGM_P>(ifsh);
-  while(true)
+  while(len < MSP_BUF_OUT_SIZE)
   {
     uint8_t c = pgm_read_byte(p++);
     if (c == 0) break;
@@ -97,7 +102,7 @@ void MspResponse::writeString(const __FlashStringHelper *ifsh)
 
 void MspResponse::writeU8(uint8_t v)
 {
-  data[len++] = v;
+  if (len < MSP_BUF_OUT_SIZE) data[len++] = v;
 }
 
 void MspResponse::writeU16(uint16_t v)
@@ -129,7 +134,7 @@ size_t MspResponse::serialize(uint8_t * buff, size_t len_max) const
 size_t MspResponse::serializeV1(uint8_t * buff, size_t len_max) const
 {
   // not enough space in target buffer
-  if(len + 6ul > len_max) return 0;
+  if(!buff || len + 6ul > len_max) return 0;
 
   buff[0] = '$';
   buff[1] = 'M';
@@ -152,7 +157,7 @@ size_t MspResponse::serializeV1(uint8_t * buff, size_t len_max) const
 size_t MspResponse::serializeV2(uint8_t * buff, size_t len_max) const
 {
   // not enough space in target buffer
-  if(len + 9ul > len_max) return 0;
+  if(!buff || len + 9ul > len_max) return 0;
 
   buff[0] = '$';
   buff[1] = 'X';
