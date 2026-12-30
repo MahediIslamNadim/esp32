@@ -108,7 +108,7 @@ public:
   UbxMessage(const UbxMessage& m) = default;
   UbxMessage& operator=(const UbxMessage& m) = default;
 
-  UbxMessage(uint8_t mId): msgId(mId), length(0), written(0) {}
+  UbxMessage(uint16_t mId): msgId(mId), length(0), written(0) {}
 
   uint16_t msgId = 0;
   uint16_t length = 0;
@@ -125,7 +125,8 @@ public:
     c = ubxChecksum(c, msgId >> 8);
     c = ubxChecksum(c, length & 0xff);
     c = ubxChecksum(c, length >> 8);
-    for(size_t i = 0; i < length; i++) {
+    const size_t safeLen = std::min<size_t>(length, sizeof(payload));
+    for(size_t i = 0; i < safeLen; i++) {
       c = ubxChecksum(c, payload[i]);
     }
     return c;
@@ -162,9 +163,11 @@ public:
 
   size_t write(const uint8_t * buff, size_t len)
   {
-    if(length + len > sizeof(payload) - 2) return 0;
+    if(!buff && len > 0) return 0;
+    if(len > sizeof(payload) - 2 || length > sizeof(payload) - 2 - len) return 0;
+    if(len == 0) return 0;
     std::copy(buff, buff + len, payload + length);
-    length += len;
+    length += static_cast<uint16_t>(len);
     return len;
   }
 
@@ -657,14 +660,15 @@ class UbxFrame<UbxRequest>
 public:
   UbxFrame(const UbxRequest& m)
   {
+    const uint16_t maxPayload = static_cast<uint16_t>(std::min(sizeof(m.payload), sizeof(data) - 6));
+    const uint16_t safeLen = std::min(m.length, maxPayload);
     auto ptr = std::copy_n(reinterpret_cast<const uint8_t*>(&m.msgId), 2, data); // msgId
-    ptr = std::copy_n(reinterpret_cast<const uint8_t*>(&m.length), 2, ptr); // length
-    ptr = std::copy_n(m.payload, m.length, ptr); // payload
+    ptr = std::copy_n(reinterpret_cast<const uint8_t*>(&safeLen), 2, ptr); // length
+    ptr = std::copy_n(m.payload, safeLen, ptr); // payload
 
-    const uint8_t* it = reinterpret_cast<const uint8_t*>(this) + 2; // start after sync headers
-    uint16_t crc = ubxChecksum(0, it, m.length + 4); // plus msgClass + msgId + length + payload
-    data[m.length + 4] = crc & 0xff; // crc low byte
-    data[m.length + 5] = crc >> 8; // crc high byte
+    uint16_t crc = ubxChecksum(0, data, safeLen + 4); // plus msgClass + msgId + length + payload
+    data[safeLen + 4] = crc & 0xff; // crc low byte
+    data[safeLen + 5] = crc >> 8; // crc high byte
   }
 
   uint16_t size() const
