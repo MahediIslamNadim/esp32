@@ -9,6 +9,10 @@ FilterConfig::FilterConfig(FilterType t, int16_t f, int16_t c): type(t), freq(f)
 
 FilterConfig FAST_CODE_ATTR FilterConfig::sanitize(int rate) const
 {
+  if (rate <= 0)
+  {
+    return FilterConfig(FILTER_NONE, 0, 0);
+  }
   const int halfRate = rate * 0.49f;
   FilterType t = (FilterType)type;
   int16_t f = Utils::clamp((int)freq, 0, halfRate);   // adj cut freq below nyquist rule
@@ -54,6 +58,7 @@ void FilterStateFir2::init()
 
 void FAST_CODE_ATTR FilterStateFir2::reconfigure(const FilterStateFir2& from)
 {
+  (void)from;
 }
 
 float FAST_CODE_ATTR FilterStateFir2::update(float n)
@@ -70,6 +75,17 @@ void FilterStateBiquad::reset()
 
 void FilterStateBiquad::init(BiquadFilterType filterType, float rate, float freq, float q)
 {
+  if (!std::isfinite(rate) || !std::isfinite(freq) || !std::isfinite(q) ||
+      rate <= 0.0f || freq <= 0.0f || q <= 0.0f)
+  {
+    this->b0 = 1.0f;
+    this->b1 = 0.0f;
+    this->b2 = 0.0f;
+    this->a1 = 0.0f;
+    this->a2 = 0.0f;
+    return;
+  }
+
   const float omega = (2.0f * Utils::pi() * freq) / rate;
   const float sn = sinf(omega);
   const float cs = cosf(omega);
@@ -101,6 +117,23 @@ void FilterStateBiquad::init(BiquadFilterType filterType, float rate, float freq
       a1 = -2.f * cs;
       a2 =  1.f - alpha;
       break;
+    default:
+      this->b0 = 1.0f;
+      this->b1 = 0.0f;
+      this->b2 = 0.0f;
+      this->a1 = 0.0f;
+      this->a2 = 0.0f;
+      return;
+  }
+
+  if (!std::isfinite(a0) || std::fabs(a0) < 1e-9f)
+  {
+    this->b0 = 1.0f;
+    this->b1 = 0.0f;
+    this->b2 = 0.0f;
+    this->a1 = 0.0f;
+    this->a2 = 0.0f;
+    return;
   }
 
   // precompute the coefficients
@@ -150,6 +183,13 @@ void FilterStateFirstOrder::reset()
 
 void FilterStateFirstOrder::init(float rate, float freq)
 {
+  if (!std::isfinite(rate) || !std::isfinite(freq) || rate <= 0.0f || freq <= 0.0f)
+  {
+    b0 = 1.0f;
+    b1 = 0.0f;
+    a1 = 0.0f;
+    return;
+  }
   freq = Utils::clamp(freq, 0.0f, rate * 0.48f);
 
   const float W = std::tan(Utils::pi() * freq / rate);
@@ -198,6 +238,7 @@ void FilterStateMedian::init()
 
 void FAST_CODE_ATTR FilterStateMedian::reconfigure(const FilterStateMedian& from)
 {
+  (void)from;
 }
 
 // Quick median filter implementation
@@ -277,7 +318,7 @@ float FAST_CODE_ATTR FilterStatePt3::update(float n)
   return v[2];
 }
 
-Filter::Filter(): _conf(FilterConfig(FILTER_NONE, 0)) {}
+Filter::Filter(): _rate(0), _conf(FilterConfig(FILTER_NONE, 0)), _input_weight(0.0f), _output_weight(1.0f) {}
 
 void Filter::begin()
 {
@@ -371,7 +412,7 @@ void FAST_CODE_ATTR Filter::reconfigure(const FilterConfig& config, int rate)
     case FILTER_NOTCH:
     case FILTER_NOTCH_DF1:
     case FILTER_BPF:
-      reconfigure(config, rate, getNotchQApprox(config.freq, config.cutoff), 1.0f);
+      reconfigure(config, rate, getNotchQApprox(_conf.freq, _conf.cutoff), 1.0f);
       break;
     default:
       reconfigure(config, rate, 0.0f, 1.0f);
@@ -433,6 +474,7 @@ void FAST_CODE_ATTR Filter::reconfigure(const Filter& filter)
     case FILTER_BIQUAD:
     case FILTER_NOTCH:
     case FILTER_NOTCH_DF1:
+    case FILTER_BPF:
       _state.bq.reconfigure(filter._state.bq);
       break;
     case FILTER_FIR2:
@@ -458,19 +500,34 @@ void FAST_CODE_ATTR Filter::reconfigure(const Filter& filter)
 
 void FAST_CODE_ATTR Filter::setWeight(float weight)
 {
+  if (!std::isfinite(weight)) weight = 1.0f;
   _output_weight = std::max(0.0f, std::min(weight, 1.0f));
   _input_weight = 1.0f - _output_weight;
 }
 
 float FAST_CODE_ATTR Filter::getNotchQApprox(float freq, float cutoff)
 {
+  if (!std::isfinite(freq) || !std::isfinite(cutoff) || cutoff <= 0.0f || freq <= cutoff)
+  {
+    return 0.70710678118f;
+  }
   return ((float)(cutoff * freq) / ((float)(freq - cutoff) * (float)(freq + cutoff)));
 }
 
 float FAST_CODE_ATTR Filter::getNotchQ(float freq, float cutoff)
 {
+  if (!std::isfinite(freq) || !std::isfinite(cutoff) || cutoff <= 0.0f || freq <= cutoff)
+  {
+    return 0.70710678118f;
+  }
   float octaves = std::log2(freq / cutoff) * 2.f;
-  return sqrtf(std::pow(2.f, octaves)) / (std::pow(2.f, octaves) - 1);
+  float pow2 = std::pow(2.f, octaves);
+  float denom = pow2 - 1.f;
+  if (!std::isfinite(denom) || denom <= 1e-9f)
+  {
+    return 0.70710678118f;
+  }
+  return sqrtf(pow2) / denom;
 }
 
 }

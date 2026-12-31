@@ -20,11 +20,13 @@ public:
 
   inline long mapi(long x, long in_min, long in_max, long out_min, long out_max)
   {
+    if (in_max == in_min) return out_min;
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
   }
 
   inline float map(float x, float in_min, float in_max, float out_min, float out_max)
   {
+    if (in_max == in_min) return out_min;
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
   }
 
@@ -55,6 +57,7 @@ public:
 
   inline int alignToClock(uint32_t clock, uint32_t maxFreq)
   {
+    if (maxFreq == 0) return 0;
     uint32_t result = clock;
     uint32_t div = 1;
     while(result > maxFreq)
@@ -66,6 +69,7 @@ public:
 
   inline uint32_t alignAddressToWrite(uint32_t addr, size_t size, size_t alignment)
   {
+    if (alignment == 0) return addr;
     return ((addr + size) / alignment) * alignment;
   }
 
@@ -119,11 +123,20 @@ public:
 
   inline float toAltitude(float pressure, float seaLevelPressure = 101325.f)
   {
+    if (!std::isfinite(pressure) || !std::isfinite(seaLevelPressure) ||
+        seaLevelPressure <= 0.f || pressure <= 0.f)
+    {
+      return 0.f;
+    }
     return 44330.f * (1.f - std::pow(pressure / seaLevelPressure, 0.1903f));
   }
 
   inline void peakDetect(float * samples, size_t begin_bin, size_t end_bin, float bin_width, Peak * peaks, size_t peak_count)
   {
+    if (!samples || !peaks || peak_count == 0 || begin_bin == 0 || begin_bin > end_bin)
+    {
+      return;
+    }
     for(size_t b = begin_bin; b <= end_bin; b++)
     {
       if(samples[b] > samples[b - 1] && samples[b] > samples[b + 1])
@@ -138,7 +151,10 @@ public:
         float kh = samples[b + 1];
 
         // weighted average
-        float centerFreq = (k0 * f0 + kl * fl + kh * fh) / (k0 + kl + kh);
+        float denom = k0 + kl + kh;
+        float centerFreq = (std::isfinite(denom) && denom > 0.f)
+          ? (k0 * f0 + kl * fl + kh * fh) / denom
+          : f0;
 
         for(size_t p = 0; p < peak_count; p++)
         {
@@ -160,7 +176,8 @@ public:
   // sort peaks by freq, move zero to end
   void inline peakSort(Peak * peaks, size_t peak_count)
   {
-     std::sort(peaks, peaks + peak_count, [](const Peak& a, const Peak& b) -> bool {
+    if (!peaks || peak_count < 2) return;
+    std::sort(peaks, peaks + peak_count, [](const Peak& a, const Peak& b) -> bool {
       if (a.freq == 0.f) return false;
       if (b.freq == 0.f) return true;
       return a.freq < b.freq;
