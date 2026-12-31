@@ -55,6 +55,10 @@ namespace Utils {
 
 inline float pt1Gain(float rate, float freq)
 {
+  if (!std::isfinite(rate) || !std::isfinite(freq) || rate <= 0.f || freq <= 0.f)
+  {
+    return 0.f;
+  }
   float rc = 1.f / (2.f * pi() * freq);
   float dt = 1.f / rate;
   return dt / (dt + rc);

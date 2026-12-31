@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 
 // https://gist.github.com/edwintcloud/d547a4f9ccaf7245b06f0e8782acefaa
@@ -29,6 +30,7 @@ public:
 
   size_t push(const Element *items, size_t len)
   {
+    if (!items || len == 0) return 0;
     len = std::min(available(), len);
     for(size_t i = 0; i < len; i++)
     {
@@ -50,6 +52,7 @@ public:
 
   size_t pop(Element * items, size_t len)
   {
+    if (!items || len == 0) return 0;
     len = std::min(size(), len);
     for(size_t i = 0; i < len; i++)
     {
