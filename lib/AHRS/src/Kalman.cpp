@@ -16,6 +16,7 @@
  */
 
 #include "Kalman.h"
+#include <cmath>
 
 Kalman::Kalman() {
     /* We will set the variables like so, these can also be tuned by the user */
@@ -25,6 +26,7 @@ Kalman::Kalman() {
 
     angle = 0.0f; // Reset the angle
     bias = 0.0f; // Reset bias
+    rate = 0.0f;
 
     P[0][0] = 0.0f; // Since we assume that the bias is 0 and we know the starting angle (use setAngle), the error covariance matrix is set like so - see: http://en.wikipedia.org/wiki/Kalman_filter#Example_application.2C_technical
     P[0][1] = 0.0f;
@@ -34,6 +36,11 @@ Kalman::Kalman() {
 
 // The angle should be in degrees and the rate should be in degrees per second and the delta time in seconds
 float Kalman::getAngle(float newAngle, float newRate, float dt) {
+    // Reject non-finite inputs or negative dt to prevent permanently poisoning state/covariance
+    if (!std::isfinite(newAngle) || !std::isfinite(newRate) || !std::isfinite(dt) || dt < 0.0f) {
+        return angle;
+    }
+
     // KasBot V2  -  Kalman filter module - http://www.x-firm.com/?page_id=145
     // Modified by Kristian Lauszus
     // See my blog post for more information: http://blog.tkjelectronics.dk/2012/09/a-practical-approach-to-kalman-filter-and-how-to-implement-it
@@ -55,6 +62,9 @@ float Kalman::getAngle(float newAngle, float newRate, float dt) {
     // Calculate Kalman gain - Compute the Kalman gain
     /* Step 4 */
     float S = P[0][0] + R_measure; // Estimate error
+    if (!std::isfinite(S) || S <= 1e-9f) {
+        return angle;
+    }
     /* Step 5 */
     float K[2]; // Kalman gain - This is a 2x1 vector
     K[0] = P[0][0] / S;
@@ -80,13 +90,13 @@ float Kalman::getAngle(float newAngle, float newRate, float dt) {
     return angle;
 };
 
-void Kalman::setAngle(float angle) { this->angle = angle; }; // Used to set angle, this should be set as the starting angle
+void Kalman::setAngle(float angle) { if (std::isfinite(angle)) this->angle = angle; }; // Used to set angle, this should be set as the starting angle
 float Kalman::getRate() { return this->rate; }; // Return the unbiased rate
 
 /* These are used to tune the Kalman filter */
-void Kalman::setQangle(float Q_angle) { this->Q_angle = Q_angle; };
-void Kalman::setQbias(float Q_bias) { this->Q_bias = Q_bias; };
-void Kalman::setRmeasure(float R_measure) { this->R_measure = R_measure; };
+void Kalman::setQangle(float Q_angle) { if (std::isfinite(Q_angle) && Q_angle >= 0.0f) this->Q_angle = Q_angle; };
+void Kalman::setQbias(float Q_bias) { if (std::isfinite(Q_bias) && Q_bias >= 0.0f) this->Q_bias = Q_bias; };
+void Kalman::setRmeasure(float R_measure) { if (std::isfinite(R_measure) && R_measure > 0.0f) this->R_measure = R_measure; };
 
 float Kalman::getQangle() { return this->Q_angle; };
 float Kalman::getQbias() { return this->Q_bias; };
